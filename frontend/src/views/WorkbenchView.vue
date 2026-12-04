@@ -36,7 +36,6 @@
       <button class="btn" data-testid="query" type="submit">查询</button>
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
     </form>
-
     <div class="table-scroll"><table class="data-table">
       <thead>
         <tr>
@@ -60,6 +59,15 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'inquiry'"
+              class="link"
+              type="button"
+              :data-testid="`reestimate-${row.id}`"
+              @click="runReestimate(row)"
+            >
+              发起重估
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -73,10 +81,11 @@
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
-        <label v-for="field in meta.fields" :key="field" class="create-field">
+        <label v-for="field in createFields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
+          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="requiredCreateFields.includes(field)" />
         </label>
+        <p v-if="meta.key === 'inquiry'" class="form-hint">关联凭据留空时自动生成；补发同一登记请求请填写相同凭据，只会取回原办理。</p>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
           <button class="btn primary" data-testid="submit-create" type="submit" :disabled="creating">
@@ -101,6 +110,7 @@ import {
   downloadEntries,
   listEntries,
   moduleMeta,
+  reestimateInquiry,
   runAction as applyAction,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
@@ -111,7 +121,11 @@ const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
-const filterFields = meta.fields.slice(0, 3)
+// 关联凭据、咨询编号等精确检索字段由模块配置显式声明，缺省仍取前三项。
+const filterFields = meta.filterFields ?? meta.fields.slice(0, 3)
+// 登记表单只暴露业务录入项，关联凭据可留空由后端生成（补发同凭据请求则幂等返回原办理）。
+const createFields = meta.createFields ?? meta.fields
+const requiredCreateFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
@@ -145,7 +159,7 @@ async function exportRows() {
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  createValues.value = Object.fromEntries(createFields.map((field) => [field, '']))
   errorMessage.value = ''
   showCreate.value = true
 }
@@ -173,6 +187,17 @@ async function runAction(action: string, row: EntryRow) {
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  }
+}
+
+async function runReestimate(row: EntryRow) {
+  errorMessage.value = ''
+  try {
+    const result = await reestimateInquiry(Number(row.id))
+    if (!result.ok) throw new Error(result.message)
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '重估失败，原受理与原复核未改动'
   }
 }
 

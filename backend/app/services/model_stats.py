@@ -77,7 +77,9 @@ class ModelStatsService(BaseModuleService):
         correct = sum(
             1 for pred in predictions
             if any(
-                rev.get("登记编号") == pred.get("登记编号")
+                # 优先走稳定关联：复核的关联预测编号指向具体轮次的预测登记编号；
+                # 旧数据没有该链接时退回同登记编号比较。
+                (rev.get("关联预测编号") or rev.get("登记编号")) == pred.get("登记编号")
                 and rev.get("原预测分类") == rev.get("人工判定")
                 for rev in reviews
             )

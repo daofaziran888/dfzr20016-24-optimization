@@ -70,7 +70,13 @@ class FeedbackService(BaseModuleService):
         return entry, f"{self.ENTITY}已{action}"
 
     def _create_review_for_feedback(self, feedback: dict[str, Any]) -> None:
-        """分类错误反馈自动创建人工复核任务。"""
+        """分类错误反馈自动创建人工复核任务；能定位咨询时一并落档关联凭据与受理身份。"""
+        inquiry_no = feedback.get("关联咨询", "")
+        inquiry = next(
+            (row for row in store.rows("inquiry")
+             if row.get("受理编号") == inquiry_no or row.get("登记编号") == inquiry_no),
+            None,
+        )
         with store.edit("human_review"):
             review_rows = store.rows("human_review")
             rev_id = max((int(row.get("id", 0)) for row in review_rows), default=0) + 1
@@ -78,9 +84,14 @@ class FeedbackService(BaseModuleService):
                 "id": rev_id,
                 "原预测分类": "待确认",
                 "人工判定": "",
-                "修正原因": f"用户反馈分类错误: {feedback.get('关联咨询', '')}",
+                "修正原因": f"用户反馈分类错误: {inquiry_no}",
                 "复核人": "",
                 "登记编号": f"HUMA-{rev_id:04d}",
+                "关联凭据": inquiry.get("关联凭据", "") if inquiry else "",
+                "咨询编号": inquiry_no,
+                "受理身份": inquiry.get("受理编号", "") if inquiry else "",
+                "关联预测编号": "",
+                "处理轮次": inquiry.get("处理轮次", 1) if inquiry else 1,
                 "负责人": feedback.get("负责人", ""),
                 "生效版本": "v1.0",
                 "备注说明": f"来源: 用户反馈 FEED-{feedback['id']:04d}",

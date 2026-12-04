@@ -46,6 +46,18 @@ export async function runAction(
   return await response.json()
 }
 
+/** 对已受理咨询发起一轮重估：后端新增独立预测轮次，原预测与原复核不变。 */
+export async function reestimateInquiry(id: number): Promise<ActionResult> {
+  const response = await request(`/api/feature/inquiries/${id}/reestimate`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => ({}))) as { detail?: string }
+    return { ok: false, message: detail.detail ?? '重估请求失败' }
+  }
+  return { ok: true, message: '重估已完成，原受理与原复核保持不变' }
+}
+
 export async function downloadEntries(
   key: string,
   filters: Record<string, string> = {},

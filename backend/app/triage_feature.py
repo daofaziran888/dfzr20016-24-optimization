@@ -170,11 +170,13 @@ class InquiryWithPredict(BaseModel):
     咨询内容: str
     咨询渠道: str
     负责人: str = "系统"
+    # 同一登记请求补发时携带相同关联凭据，后端只返回原办理，不新增同文咨询与复核。
+    关联凭据: str | None = None
 
 
 @router_feature.post("/inquiry-with-predict")
 def inquiry_with_predict(item: InquiryWithPredict):
-    """一站式登记咨询并自动触发意图预测。"""
+    """一站式登记咨询并自动触发意图预测，按关联凭据保证幂等与稳定关联。"""
     from app.services.inquiry import InquiryService
     svc = InquiryService()
     values = {
@@ -184,20 +186,57 @@ def inquiry_with_predict(item: InquiryWithPredict):
         "负责人": item.负责人,
         "登记时间": "",
         "登记编号": "",
+        "关联凭据": item.关联凭据 or "",
         "生效版本": "v1.0",
         "备注说明": "",
     }
+    before = {row.get("关联凭据") for row in svc.list_entries(page=1, size=1_000_000)[0]}
     entry, missing = svc.create_entry(values)
     if missing:
         raise HTTPException(422, f"缺少字段: {', '.join(missing)}")
 
-    # 获取刚刚自动生成的预测结果
-    from app.store import store
-    predictions = [r for r in store.rows("intent_predict") if r.get("原始咨询") == item.咨询内容]
+    credential = entry.get("关联凭据", "")
+    replayed = credential in before
+    # 凭关联凭据定位本受理的预测，而不是按同文文本取最后一条，避免并发同文串数据。
+    from app.services.intent_predict import IntentPredictService
+    predictions = IntentPredictService().find_by_credential(credential)
     return {
         "inquiry": entry,
         "prediction": predictions[-1] if predictions else None,
+        "关联凭据": credential,
+        "replayed": replayed,
+        "message": "该登记请求已受理过，返回原办理，未新增同文咨询与复核" if replayed else "登记成功",
     }
+
+
+@router_feature.post("/inquiries/{inquiry_id}/reestimate")
+def reestimate_inquiry(inquiry_id: int):
+    """对已受理咨询发起一轮重估，新增独立预测轮次，原预测与原人工复核保持不变。"""
+    from app.services.inquiry import InquiryService
+    try:
+        return InquiryService().reestimate(inquiry_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router_feature.get("/trace/{credential}")
+def trace_by_credential(credential: str):
+    """客服凭咨询关联凭据从登记一路查到各轮预测与人工复核，并核对受理身份。"""
+    from app.services.inquiry import InquiryService
+    result = InquiryService().trace(credential)
+    if not result:
+        raise HTTPException(404, f"关联凭据 {credential} 没有对应受理")
+    return result
+
+
+@router_feature.get("/inquiries/{inquiry_no}/predictions")
+def predictions_of_inquiry(inquiry_no: str):
+    """按咨询编号查询原始预测与后来重估，同文咨询互不覆盖。"""
+    from app.services.intent_predict import IntentPredictService
+    items = IntentPredictService().find_by_inquiry_no(inquiry_no)
+    if not items:
+        raise HTTPException(404, f"咨询编号 {inquiry_no} 暂无预测记录")
+    return {"咨询编号": inquiry_no, "items": items, "total": len(items)}
 
 
 @router_feature.get("/model-stats")
